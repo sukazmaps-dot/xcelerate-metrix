@@ -53,6 +53,8 @@ export interface BotOptions {
   access?: Access;
   /** Локальный режим: читать отметки с сервера API (бот — отдельный процесс). false — сервер в том же процессе (тест). */
   remoteEvents?: boolean;
+  /** HTTPS-адрес мини-приложения (TMA_URL): команда /app. */
+  webAppUrl?: string;
 }
 
 /** Сохранение отметки: в Supabase напрямую или (локальный режим) через REST API сервера. */
@@ -81,7 +83,7 @@ export function createBot(token: string, opts: BotOptions = {}) {
   const { adminIds, repMap } = access;
   const apiUrl = (opts.apiUrl ?? 'http://localhost:4000').replace(/\/$/, '');
   const internalToken = (opts.internalToken ?? '').trim();
-  if (opts.remoteEvents !== false) useRemoteEvents(apiUrl); // локальный режим: отметки читаем с сервера API
+  if (opts.remoteEvents !== false) useRemoteEvents(apiUrl, internalToken); // локальный режим: отметки читаем с сервера API
 
   const isAdmin = (ctx: Ctx) => access.isAdmin(ctx.from?.id);
   const lockedRep = (ctx: Ctx) => (ctx.from && !isAdmin(ctx) ? repMap.get(String(ctx.from.id)) : undefined);
@@ -256,6 +258,15 @@ export function createBot(token: string, opts: BotOptions = {}) {
         else await ctx.reply(`⚠ ${msg}`).catch(() => undefined);
       }
     };
+
+  // --------------------------- мини-приложение ---------------------------
+  const webAppUrl = /^https:\/\//.test(opts.webAppUrl ?? '') ? opts.webAppUrl! : '';
+  bot.command('app', safe(async (ctx) => {
+    if (!webAppUrl) return ctx.reply('Мини-приложение пока не подключено: администратору нужно задать TMA_URL (https) в backend/.env.');
+    await ctx.reply('Откройте приложение: план, карточки товаров и отметки в одном окне.', {
+      reply_markup: new InlineKeyboard().webApp('📱 Открыть приложение', webAppUrl),
+    });
+  }));
 
   // --------------------------- сценарии ---------------------------
   bot.command('start', safe(async (ctx) => {
@@ -509,12 +520,16 @@ export function createBot(token: string, opts: BotOptions = {}) {
 
 /** Команды в меню Telegram: общие и расширенные для администраторов. */
 export async function registerCommands(bot: Bot<Ctx>, adminIds: Set<string>) {
-  await bot.api.setMyCommands([{ command: 'start', description: 'Начать и выбрать ТП' }]);
+  await bot.api.setMyCommands([
+    { command: 'start', description: 'Начать и выбрать ТП' },
+    { command: 'app', description: 'Открыть мини-приложение' },
+  ]);
   for (const id of adminIds) {
     await bot.api
       .setMyCommands(
         [
           { command: 'start', description: 'Начать' },
+          { command: 'app', description: 'Открыть мини-приложение' },
           { command: 'admin', description: 'Админ-режим' },
           { command: 'team', description: 'Сводка команды: /team SV1' },
           { command: 'events', description: 'Последние отметки' },

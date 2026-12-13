@@ -266,7 +266,112 @@
         "amount_kzt": 9095951.7,
         "kg": 5816.902
       }
-    ]
+    ],
+    "baseline": {
+      "overall": {
+        "n_pairs": 2000,
+        "fold_error": 2.6091,
+        "wape": 0.9779
+      },
+      "by_group": [
+        {
+          "sku_group": "Импульс",
+          "n_pairs": 400,
+          "fold_error": 2.2363,
+          "wape": 0.908
+        },
+        {
+          "sku_group": "Корма для животных",
+          "n_pairs": 400,
+          "fold_error": 3.9455,
+          "wape": 1.1589
+        },
+        {
+          "sku_group": "Напитки и энергетики",
+          "n_pairs": 400,
+          "fold_error": 2.5593,
+          "wape": 0.9435
+        },
+        {
+          "sku_group": "Снеки",
+          "n_pairs": 400,
+          "fold_error": 2.3945,
+          "wape": 0.9563
+        },
+        {
+          "sku_group": "Шоколад плиточный",
+          "n_pairs": 400,
+          "fold_error": 2.2361,
+          "wape": 0.7765
+        }
+      ],
+      "by_type": [
+        {
+          "category": "KA",
+          "n_pairs": 18,
+          "fold_error": 2.2387,
+          "wape": 0.7009
+        },
+        {
+          "category": "АЗС",
+          "n_pairs": 176,
+          "fold_error": 2.5006,
+          "wape": 0.7971
+        },
+        {
+          "category": "кафе",
+          "n_pairs": 125,
+          "fold_error": 2.783,
+          "wape": 1.5134
+        },
+        {
+          "category": "киоск",
+          "n_pairs": 255,
+          "fold_error": 2.985,
+          "wape": 1.5558
+        },
+        {
+          "category": "магазин у дома",
+          "n_pairs": 967,
+          "fold_error": 2.592,
+          "wape": 1.1127
+        },
+        {
+          "category": "продуктовый",
+          "n_pairs": 366,
+          "fold_error": 2.6115,
+          "wape": 1.0996
+        },
+        {
+          "category": "супермаркет",
+          "n_pairs": 93,
+          "fold_error": 1.9695,
+          "wape": 0.6217
+        }
+      ],
+      "by_history": [
+        {
+          "history": "other",
+          "n_pairs": 1675,
+          "fold_error": 2.6101,
+          "wape": 0.9804
+        },
+        {
+          "history": "short",
+          "n_pairs": 325,
+          "fold_error": 2.6039,
+          "wape": 0.9623
+        }
+      ],
+      "stocked_median_units": 25.17,
+      "val_median_units": 6.5,
+      "stop_backtest": {
+        "cutoff": "2026-09-29",
+        "flagged": 4859,
+        "resumed": 575,
+        "resumed_share": 0.1183
+      }
+    }
   },
   "outlets_enrichment": [
     {

@@ -39,7 +39,7 @@ export async function supervisorSummary(svId: string): Promise<SupervisorSummary
   const reps = (await r.reps()).filter((x) => x.supervisor_id === svId);
   if (!reps.length && !card) return null;
   const ids = reps.map((x) => x.rep_id);
-  const [plan, events, report] = await Promise.all([r.planByReps(ids), r.events(ids, 500), r.report()]);
+  const [plan, events, report] = await Promise.all([r.planByReps(ids), r.allEvents(ids), r.report()]);
   const st = latestStatus(events);
   const returnsByRep: Record<string, number> = report?.clean_stats?.returns_by_rep ?? {};
   const teamReturns = ids.map((i) => returnsByRep[i] ?? 0);
@@ -92,7 +92,7 @@ export async function repPlan(repId: string) {
   const r = repo();
   const rep = (await r.reps()).find((x) => x.rep_id === repId);
   if (!rep) return null;
-  const [plan, events] = await Promise.all([r.planByReps([repId]), r.events([repId], 500)]);
+  const [plan, events] = await Promise.all([r.planByReps([repId]), r.allEvents([repId])]);
   const items = await decorate(plan, events);
   const by = (a: PlanItem['action']) => items.filter((p) => p.action === a);
   const newItems = by('new').sort((a, b) => (b.expected_value_kzt ?? 0) - (a.expected_value_kzt ?? 0));
@@ -117,7 +117,7 @@ export async function outletCard(outletId: string) {
   const [cats, plan, reps, skus] = await Promise.all([
     r.categories(outletId), r.planByOutlet(outletId), r.reps(), skuMap(),
   ]);
-  const events = await r.events([outlet.rep_id], 500);
+  const events = await r.allEvents([outlet.rep_id]);
   const rep = reps.find((x) => x.rep_id === outlet.rep_id) ?? null;
   const categories = cats
     .map((c) => ({ ...c, sku_name: skus.get(c.sku_id)?.name ?? c.sku_id, sku_group: skus.get(c.sku_id)?.sku_group ?? '' }))

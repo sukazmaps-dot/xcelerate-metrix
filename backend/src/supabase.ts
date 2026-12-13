@@ -15,7 +15,7 @@ import type {
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-const url = process.env.SUPABASE_URL?.trim();
+const url = process.env.SUPABASE_URL?.trim().replace(/\/+$/, ''); // «https://x.supabase.co/» → без слэша
 const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY)?.trim();
 if (url && !key) {
   // Раньше здесь был тихий переход в локальный режим — из-за этого отметки «не сохранялись».
@@ -27,6 +27,15 @@ if (url && !key) {
 export const supabase: SupabaseClient | null =
   url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
 export const MODE: 'supabase' | 'local' = supabase ? 'supabase' : 'local';
+
+/** Предупреждения о переменных .env, которые код не использует или понимает иначе (выводятся при запуске). */
+export function envWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  const w: string[] = [];
+  if (env.TELEGRAM_USER_REPS) w.push('TELEGRAM_USER_REPS не используется — привязку «Telegram ID → ТП» задайте в TELEGRAM_REP_MAP=123456789:R05 (или подтверждайте заявки).');
+  if (env.TELEGRAM_ADMIN_IDS && !/\d{3,}/.test(env.TELEGRAM_ADMIN_IDS)) w.push('TELEGRAM_ADMIN_IDS не содержит ни одного Telegram ID (формат: 123456789,987654321).');
+  if (env.WEB_SUPERVISORS && !env.WEB_SUPERVISOR_GROUPS) w.push('WEB_SUPERVISORS задан без WEB_SUPERVISOR_GROUPS — у этих супервайзеров нет групп. Удобнее завести их в рабочем месте → «Доступ».');
+  return w;
+}
 
 // ---------------------------------------------------------------------------
 // Чтение исходных файлов (используется seed.ts и локальным режимом)
@@ -137,6 +146,7 @@ export interface Repo {
   report(): Promise<Record<string, any>>;
   events(repIds: string[], limit?: number): Promise<FieldEvent[]>;
   /** Последняя отметка по строке плана. */
+  allEvents(repIds: string[]): Promise<FieldEvent[]>;
   lastEventForItem(planItemId: number): Promise<FieldEvent | null>;
   /**
    * Атомарная запись отметки без дублей: повтор нажатия (callbackId) или тот же статус новую строку не создают.
@@ -177,7 +187,24 @@ async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ da
   return out;
 }
 
+/** Сколько держать в памяти план и справочники (план меняется только при seed). */
+const PLAN_TTL_MS = Number(process.env.PLAN_CACHE_SECONDS ?? 120) * 1000;
+
 function supabaseRepo(db: SupabaseClient): Repo {
+  // Кэш строк плана по ТП: сводка по 5 группам — это ~48 тыс. строк; без кэша каждый запрос читал бы их заново.
+  // Отметки (field_events) не кэшируются — они всегда свежие.
+  const planCache = new Map<string, { at: number; rows: Promise<PlanItem[]> }>();
+  const planOfRep = (repId: string) => {
+    const hit = planCache.get(repId);
+    if (hit && Date.now() - hit.at < PLAN_TTL_MS) return hit.rows;
+    const rows = fetchAll<PlanItem>((from, to) =>
+      db.from('plan_items').select('*').eq('rep_id', repId).eq('is_active', true).order('id').range(from, to));
+    planCache.set(repId, { at: Date.now(), rows });
+    rows.catch(() => planCache.delete(repId));
+    return rows;
+  };
+  let skuCache: { at: number; rows: Promise<Sku[]> } | null = null;
+  let outletCountCache: { at: number; map: Promise<Map<string, number>> } | null = null;
   const one = async <T>(q: PromiseLike<{ data: T | null; error: any }>) => {
     const { data, error } = await q;
     if (error) throw new Error(error.message);
@@ -185,24 +212,37 @@ function supabaseRepo(db: SupabaseClient): Repo {
   };
   return {
     reps: async () => (await one(db.from('reps').select('*').order('rep_id'))) as Rep[],
-    skus: async () => (await one(db.from('skus').select('*').order('sku_id'))) as Sku[],
+    skus: () => {
+      if (!skuCache || Date.now() - skuCache.at > PLAN_TTL_MS) {
+        const rows = one(db.from('skus').select('*').order('sku_id')).then((d) => d as Sku[]);
+        skuCache = { at: Date.now(), rows };
+        rows.catch(() => { skuCache = null; });
+      }
+      return skuCache.rows;
+    },
     outlet: async (id) => (await one(db.from('outlets').select('*').eq('outlet_id', id).maybeSingle())) as Outlet | null,
     outletsByIds: async (ids) =>
       ids.length ? ((await one(db.from('outlets').select('*').in('outlet_id', ids))) as Outlet[]) : [],
-    outletCountsByRep: async () => {
-      const rows = await fetchAll<{ rep_id: string }>((from, to) => db.from('outlets').select('rep_id').order('outlet_id').range(from, to));
-      const m = new Map<string, number>();
-      for (const r of rows) m.set(r.rep_id, (m.get(r.rep_id) ?? 0) + 1);
-      return m;
+    outletCountsByRep: () => {
+      if (!outletCountCache || Date.now() - outletCountCache.at > PLAN_TTL_MS) {
+        const map = fetchAll<{ rep_id: string }>((from, to) => db.from('outlets').select('rep_id').order('outlet_id').range(from, to))
+          .then((rows) => { const m = new Map<string, number>(); for (const r of rows) m.set(r.rep_id, (m.get(r.rep_id) ?? 0) + 1); return m; });
+        outletCountCache = { at: Date.now(), map };
+        map.catch(() => { outletCountCache = null; });
+      }
+      return outletCountCache.map;
     },
     searchOutlets: async (q, limit = 10) =>
       (await one(db.from('outlets').select('*').ilike('outlet_id', `%${q}%`).order('outlet_id').limit(limit))) as Outlet[],
-    planByReps: (repIds, actions) =>
-      fetchAll<PlanItem>((from, to) => {
-        let q = db.from('plan_items').select('*').in('rep_id', repIds).eq('is_active', true);
-        if (actions?.length) q = q.in('action', actions);
-        return q.order('id').range(from, to);
-      }),
+    planByReps: async (repIds, actions) => {
+      // ТП читаются параллельно (по 6), каждый — из кэша, если он свежий
+      const ids = [...new Set(repIds)];
+      const out: PlanItem[] = [];
+      for (let i = 0; i < ids.length; i += 6) {
+        for (const rows of await Promise.all(ids.slice(i, i + 6).map(planOfRep))) out.push(...rows);
+      }
+      return actions?.length ? out.filter((p) => actions.includes(p.action)) : out;
+    },
     planByOutlet: async (outletId) =>
       (await one(db.from('plan_items').select('*').eq('outlet_id', outletId).eq('is_active', true))) as PlanItem[],
     planItem: async (id) => (await one(db.from('plan_items').select('*').eq('id', id).maybeSingle())) as PlanItem | null,
@@ -213,6 +253,7 @@ function supabaseRepo(db: SupabaseClient): Repo {
       (await one(
         db.from('field_events').select(EVENT_COLUMNS).in('rep_id', repIds).order('created_at', { ascending: false }).limit(limit),
       )) as FieldEvent[],
+    allEvents: async (ids) => ids.length ? fetchAll<FieldEvent>((from,to)=>db.from('field_events').select(EVENT_COLUMNS).in('rep_id',ids).order('created_at',{ascending:false}).order('id',{ascending:false}).range(from,to)) : [],
     lastEventForItem: async (id) =>
       (await one(
         db.from('field_events').select(EVENT_COLUMNS).eq('plan_item_id', id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
@@ -284,6 +325,7 @@ function localRepo(): Repo {
     categories: async (id) => catsByOutlet.get(id) ?? [],
     report: async () => src.report,
     events: async (repIds, limit = 200) => events.filter((e) => repIds.includes(e.rep_id)).slice(0, limit),
+    allEvents: async (ids) => events.filter(e=>ids.includes(e.rep_id)),
     lastEventForItem: async (id) => events.find((e) => e.plan_item_id === id) ?? null,
     recordEvent: (planItemId, status, meta) =>
       withItemLock(planItemId, async () => {
@@ -324,14 +366,14 @@ export function repo(): Repo {
  * Локальный режим для отдельного процесса (бот): отметки хранит сервер API, поэтому читаем их оттуда,
  * иначе бот не видит собственных отметок. В режиме Supabase ничего не меняет.
  */
-export function useRemoteEvents(apiUrl: string) {
+export function useRemoteEvents(apiUrl: string, token = process.env.INTERNAL_API_TOKEN ?? '') {
   if (supabase) return;
   const base = repo();
   const api = apiUrl.replace(/\/$/, '');
   const fetchEvents = async (repIds: string[], limit: number): Promise<FieldEvent[]> => {
     const q = new URLSearchParams({ repIds: repIds.join(','), limit: String(limit) });
     try {
-      const res = await fetch(`${api}/api/events?${q}`);
+      const res = await fetch(`${api}/api/events?${q}`, {headers:{'x-internal-token':token}});
       if (!res.ok) throw new Error(`API /api/events ${res.status}`);
       return (await res.json()) as FieldEvent[];
     } catch {
@@ -341,6 +383,7 @@ export function useRemoteEvents(apiUrl: string) {
   _repo = {
     ...base,
     events: (repIds, limit = 200) => fetchEvents(repIds, limit),
+    allEvents: (repIds) => fetchEvents(repIds, 500), // отдельный локальный процесс бота: последние 500 событий
     lastEventForItem: async (id) => {
       const item = await base.planItem(id);
       if (!item) return null;

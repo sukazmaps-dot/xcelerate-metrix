@@ -53,7 +53,7 @@ async function api(method, url, body) {
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok && !data && res.status === 404 && url.startsWith('/api/')) {
     // ответил не наш backend: сайт открыт с другого адреса (Live Server, хостинг, файл) или запущена старая версия сервера
-    throw Object.assign(new Error(`Адрес ${location.origin} не отвечает на ${url}. Откройте сайт через backend этой ветки: запустите в папке backend «npm run dev:server» и перейдите на http://localhost:4000/?screen=supervisors`), { status: 404 });
+    throw Object.assign(new Error(`Адрес ${location.origin} не отвечает на ${url}. Откройте сайт через backend этой ветки: запустите в папке backend «npm run dev:server» и перейдите на http://localhost:4000/index.html?screen=supervisors`), { status: 404 });
   }
   if (!res.ok) throw Object.assign(new Error(data?.error || `Ошибка сервера (${res.status}).`), { status: res.status, data });
   if (data === null && text) throw Object.assign(new Error('Ответ не похож на API. Откройте сайт через backend: http://localhost:4000'), { status: 0 });
@@ -210,14 +210,7 @@ async function openCard(id, opts = {}) {
   }
 }
 
-function openDashboard(id) {
-  const select = $('#supervisor-select');
-  if ([...select.options].some((o) => o.value === id)) {
-    select.value = id;
-    select.dispatchEvent(new Event('change'));
-  }
-  document.querySelector('[data-screen="dashboard"]').click();
-}
+function openDashboard(id) { location.href = '/?sv=' + encodeURIComponent(id); }
 
 function reassignControl(rep, sv, active) {
   const targets = active.filter((s) => s.supervisor_id !== sv.supervisor_id);
@@ -352,9 +345,7 @@ function requireAdmin(next) {
 }
 
 async function logout() {
-  await api('POST', '/api/admin/logout', {}).catch(() => null);
-  await loadAdmin();
-  closeSide();
+  try { await api('POST', '/api/admin/logout', {}); location.href='/'; } catch(e) { toast(e.message); }
 }
 
 // ---------------------------------------------------------------------------

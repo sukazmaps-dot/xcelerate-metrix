@@ -609,8 +609,8 @@ body { background: var(--color-paper); font-family: var(--font-body); font-size:
   .hypothesis:last-child { border-bottom: 0; }
 }
 
-/* One type family; keep weight hierarchy instead of forcing every label bold. */
-body, body :not(.icon) { font-family: var(--font-body) !important; }
+/* One typographic voice: JetBrains Mono SemiBold 600 across text and controls. */
+body, body :not(.icon) { font-family: var(--font-body) !important; font-weight: 600 !important; }
 input::placeholder { font: inherit; }
 .icon { font-family: var(--font-icons) !important; font-weight: 400 !important; }
 .kpi:first-child h2, .kpi:first-child .kpi-note { color: var(--color-ink-2); }

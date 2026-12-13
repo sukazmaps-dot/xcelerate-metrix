@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>metrix · план ТП</title>
+  <!-- Официальный скрипт Telegram Mini Apps: initData, тема, кнопка «Назад», отклик -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./tma.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="top" id="top">
+      <div class="top-main">
+        <h1 class="top-title" id="title">Загрузка…</h1>
+        <p class="top-sub" id="subtitle"></p>
+      </div>
+      <div class="top-actions">
+        <button class="chip chip-rep" id="repChip" type="button" hidden aria-haspopup="dialog"></button>
+        <button class="icon-btn" id="refresh" type="button" aria-label="Обновить" hidden></button>
+      </div>
+    </header>
+
+    <main class="view" id="view" aria-live="polite"></main>
+
+    <nav class="tabs" id="tabs" hidden aria-label="Разделы"></nav>
+  </div>
+
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h2 class="sheet-title" id="sheetTitle"></h2>
+    <div class="sheet-body" id="sheetBody"></div>
+  </section>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="./tma.js"></script>
+</body>
+</html>

@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test:bot": "tsx scripts/smoke-bot.ts",
     "test:supervisors": "tsx scripts/test-supervisors.ts",
-    "admin:hash": "tsx scripts/hash-password.ts"
+    "admin:hash": "tsx scripts/hash-password.ts",
+    "seed:report": "tsx src/seed-report.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.0",
@@ -29,5 +30,8 @@
     "@types/node": "^22.10.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }

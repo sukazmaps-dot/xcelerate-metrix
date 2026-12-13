@@ -34,7 +34,7 @@ def main() -> None:
             "test_pairs.csv",
         )
     ]
-    required_outputs = [SUB / "categories.csv", SUB / "forecast.csv", SUB / "plan.csv", WEB]
+    required_outputs = [SUB / "categories.csv", SUB / "forecast.csv", SUB / "plan.csv", SUB / "method.md", WEB]
     invalid_files = [
         path
         for path in required_inputs + required_outputs

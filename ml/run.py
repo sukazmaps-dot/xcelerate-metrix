@@ -30,6 +30,7 @@ from sklearn.metrics import adjusted_rand_score
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
+from method_report import build_method, metric as diagnostic_metric
 
 try:
     import lightgbm as lgb
@@ -656,7 +657,7 @@ def fit_predict_s1(
 
     has_val_target = "units_per_month" in val_pairs.columns and val_pairs["units_per_month"].notna().any()
     val_meta = val_pairs.merge(
-        dna["outlet_feat"][["outlet_id", "type", "is_key_account"]], on="outlet_id", how="left"
+        dna["outlet_feat"][["outlet_id", "type", "is_key_account", "calibration_weight"]], on="outlet_id", how="left"
     ).merge(dna["sku_feat"][["sku_id", "sku_group", "name", "price_kzt"]], on="sku_id", how="left")
 
     sigma_by_group: dict[str, float] = {}
@@ -717,7 +718,7 @@ def fit_predict_s1(
 
         def apply_shift(df_pairs: pd.DataFrame, raw_log: np.ndarray) -> np.ndarray:
             m = df_pairs[["outlet_id", "sku_id"]].merge(
-                dna["outlet_feat"][["outlet_id", "type", "is_key_account"]], on="outlet_id", how="left"
+                dna["outlet_feat"][["outlet_id", "type", "is_key_account", "calibration_weight"]], on="outlet_id", how="left"
             ).merge(dna["sku_feat"][["sku_id", "sku_group"]], on="sku_id", how="left")
             seg = np.where(m["is_key_account"], "KA", m["type"].astype(str))
             sh = (
@@ -774,7 +775,14 @@ def fit_predict_s1(
                 "direction": "over" if pred_w > act_w else "under",
             })
 
+        val_meta["history"] = np.where(val_meta["calibration_weight"] < 0.6, "short", "other")
+        def diagnostic_by(field, label):
+            return [{label: str(k), **diagnostic_metric(y_val[val_meta[field].values == k], val_pred[val_meta[field].values == k])}
+                    for k in sorted(val_meta[field].unique())]
         model_report = {
+            "bias_before_fold_error": round(fold_error(y_val, np.expm1(np.clip(val_raw_log, 0, None))), 4),
+            "val_by_type": diagnostic_by("seg", "category"),
+            "val_by_history": diagnostic_by("history", "history"),
             "engine": "LightGBM + Ridge" if HAS_LGB else "HistGradientBoosting + Ridge",
             "ensemble_weight_gbm": w_gbm,
             "val_overall_fold_error": round(fold_error(y_val, val_pred), 4),
@@ -854,6 +862,7 @@ def _fit_sku_trees(
 def build_categories_s2(
     grid_pred: pd.DataFrame,
     dna: dict[str, Any],
+    val_pairs: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any], dict[str, tuple[DecisionTreeRegressor, dict[int, str]]]]:
     """Отдельный сегмент KA + 3-4 понятные категории на каждый SKU."""
     labels_4 = ["Нет профильной полки", "Базовый спрос", "Уверенный спрос", "Топ-потенциал"]
@@ -879,6 +888,37 @@ def build_categories_s2(
         "unique_categories_per_sku_max": int(categories_df.groupby("sku_id")["category"].nunique().max()),
         "distribution": categories_df["category"].value_counts().to_dict(),
     }
+    if val_pairs is not None and "units_per_month" in val_pairs:
+        variants = []
+        # Proxy: medians of true validation targets from the other folds; not the hidden score.
+        # Grid predictions already use the full calibration set, so this is descriptive, not independent.
+        for n in (3, 4, 5):
+            if n == 4:
+                candidate = categories_df.copy()
+            else:
+                parts = []
+                for sku, sdf in base.groupby("sku_id", sort=False):
+                    sdf = sdf.copy()
+                    sdf["category"] = "KA"
+                    mask = ~sdf["is_key_account"].astype(bool)
+                    x = sdf.loc[mask, ["target_grp_share", "log_monthly_rev", "type_code"]].fillna(0)
+                    if len(x):
+                        tree = DecisionTreeRegressor(max_leaf_nodes=n, min_samples_leaf=max(20, int(len(x)*.1)), random_state=SEED)
+                        tree.fit(x, sdf.loc[mask, "pred_log"])
+                        sdf.loc[mask, "category"] = [f"leaf-{leaf}" for leaf in tree.apply(x)]
+                    parts.append(sdf[["outlet_id", "sku_id", "category"]])
+                candidate = pd.concat(parts, ignore_index=True)
+            v = val_pairs.merge(candidate, on=["outlet_id", "sku_id"], how="inner").reset_index(drop=True)
+            if len(v) >= 5:
+                pred = np.zeros(len(v))
+                for tr, te in KFold(n_splits=5, shuffle=True, random_state=SEED).split(v):
+                    train, test = v.iloc[tr], v.iloc[te]
+                    med = train.groupby(["sku_id", "category"])["units_per_month"].median().rename("cat_med")
+                    sku_med = train.groupby("sku_id")["units_per_month"].median().rename("sku_med")
+                    q = test.merge(med, on=["sku_id", "category"], how="left").merge(sku_med, on="sku_id", how="left")
+                    pred[te] = q["cat_med"].fillna(q["sku_med"]).fillna(train["units_per_month"].median()).values
+                variants.append({"non_ka_categories": n, **diagnostic_metric(v["units_per_month"], pred)})
+        cat_summary["category_variants"] = variants
     return categories_df, cat_summary, trees
 
 
@@ -1235,7 +1275,8 @@ def main() -> None:
         )
 
     print("[4/6] Построение интерпретируемых категорий (S2) + тест устойчивости...")
-    categories, cat_summary, trees = build_categories_s2(s1["grid_pred"], dna)
+    categories, cat_summary, trees = build_categories_s2(s1["grid_pred"], dna, data["val_pairs"])
+    s1["model_report"]["category_variants"] = cat_summary.get("category_variants", [])
     stability = evaluate_category_stability(sales, data["outlets"], data["skus"], categories, trees)
     print(
         f"      Устойчивость без последних 30 дней: "
@@ -1259,6 +1300,7 @@ def main() -> None:
         OUT_WEB, dna, plan_meta, data["reps"], clean_stats,
         seasonality, s1["model_report"], cat_summary, stability,
     )
+    build_method(PROJECT_ROOT, DATA, OUT_SUBMISSION, OUT_WEB)
     print(f"Готово за {time.time() - t0:.1f} сек. Файлы сохранены в {OUT_SUBMISSION}/ и {OUT_WEB}")
 
 

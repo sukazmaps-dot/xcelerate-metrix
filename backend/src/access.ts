@@ -35,7 +35,21 @@ export function normalizeRepId(raw: string): string | null {
 export function parseRepMap(raw: string): { map: Map<string, string>; skipped: string[] } {
   const map = new Map<string, string>();
   const skipped: string[] = [];
-  for (const entry of raw.split(/[,;\n]+/).map((e) => e.trim()).filter(Boolean)) {
+  const text = raw.trim().replace(/^'(.*)'$/s, '$1');
+  // JSON-объект тоже понимаем: {"123456789": "R05"} или {"123456789": 5}
+  if (text.startsWith('{')) {
+    try {
+      for (const [tg, rep] of Object.entries(JSON.parse(text) as Record<string, unknown>)) {
+        const repId = normalizeRepId(/^\d+$/.test(String(rep)) ? `R${rep}` : String(rep));
+        if (!/^\d+$/.test(tg) || !repId) skipped.push(`${tg}:${rep}`);
+        else map.set(tg, repId);
+      }
+      return { map, skipped };
+    } catch {
+      return { map, skipped: [text] };
+    }
+  }
+  for (const entry of text.split(/[,;\n]+/).map((e) => e.trim()).filter(Boolean)) {
     const [tg, rep] = entry.split(/\s*[:=\-\s]\s*/);
     const repId = rep ? normalizeRepId(rep) : null;
     if (!/^\d+$/.test(tg ?? '') || !repId) skipped.push(entry);
@@ -44,8 +58,9 @@ export function parseRepMap(raw: string): { map: Map<string, string>; skipped: s
   return { map, skipped };
 }
 
+/** Telegram ID администраторов: «1,2», «1 2», а также JSON-массив '["1","2"]' или [1, 2]. */
 export function parseAdminIds(raw: string | undefined): Set<string> {
-  return new Set((raw ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter((x) => /^\d+$/.test(x)));
+  return new Set((raw ?? '').split(/[\s,;\[\]"']+/).map((x) => x.trim()).filter((x) => /^\d{3,}$/.test(x)));
 }
 
 // ---------------------------------------------------------------------------
@@ -114,7 +129,8 @@ export interface Access {
   link(tgId: number): Promise<TgLink | null>;
   /** Заявка на ТП. Бросает ошибку, если сохранить не удалось. */
   request(tgId: number, repId: string, info: { username?: string | null; full_name?: string | null }): Promise<TgLink>;
-  decide(tgId: number, approve: boolean, adminId: number): Promise<TgLink>;
+  /** authorized — права уже проверены вызывающим кодом (супервайзер своей группы в мини-аппе). */
+  decide(tgId: number, approve: boolean, adminId: number, authorized?: boolean): Promise<TgLink>;
   pending(): Promise<TgLink[]>;
   /** Может ли пользователь отметить строку плана. */
   canMark(tgId: number, item: Pick<PlanItem, 'rep_id'>): Promise<boolean>;
@@ -156,8 +172,8 @@ export function createAccess(env: { adminIds?: string; repMap?: string; stateDir
       await store.put(link);
       return link;
     },
-    async decide(tgId, approve, adminId) {
-      if (!isAdmin(adminId)) throw new UserFacingError('Подтверждать заявки может только администратор.', 403);
+    async decide(tgId, approve, adminId, authorized = false) {
+      if (!authorized && !isAdmin(adminId)) throw new UserFacingError('Подтверждать заявки может только администратор.', 403);
       const prev = await store.get(tgId);
       if (!prev || prev.status !== 'pending' || !prev.requested_rep_id) throw new UserFacingError('Заявка уже обработана или не найдена.');
       const link: TgLink = {

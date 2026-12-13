@@ -6,6 +6,6 @@
   "scripts": {
     "build": "node generate-config.js",
     "test": "node --test tests/*.test.js",
-    "check": "node --check app.js && node --check api-client.js && node --check csv.js && node --check core-screens.js && node --check model-report.js && node --check realtime.js && node --check dashboard-data.js && node --check supervisors.js && node --check model-chart.js && node --check generate-config.js && node --check supabase-config.example.js && node --check supabase-client.js"
+    "check": "node --check app.js && node --check api-client.js && node --check csv.js && node --check core-screens.js && node --check model-report.js && node --check realtime.js && node --check dashboard-data.js && node --check supervisors.js && node --check model-chart.js && node --check generate-config.js && node --check supabase-config.example.js && node --check supabase-client.js && node --check workspace.js && node --check admin-workspace.js && node --check tma/tma.js"
   }
 }

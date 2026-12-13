@@ -20,6 +20,10 @@ export function hashPassword(password: string, salt = crypto.randomBytes(16)): s
   return `scrypt:${salt.toString('base64url')}:${hash.toString('base64url')}`;
 }
 
+export function verifyPassword(password: string, stored: string): boolean {
+  return verify(password, stored);
+}
+
 function verify(password: string, stored: string): boolean {
   const [kind, saltB64, hashB64] = stored.split(':');
   if (kind !== 'scrypt' || !saltB64 || !hashB64) return false;
@@ -42,16 +46,30 @@ export function parseWebAdmins(raw: string | undefined): Map<string, string> {
 
 export interface WebAuth {
   configured: boolean;
+  sessionLogin?(req: Request): string | null;
   login(req: Request, res: Response): Promise<unknown>;
   logout(req: Request, res: Response): unknown;
   me(req: Request, res: Response): unknown;
   /** Middleware: только вошедший администратор; для изменений — ещё и заголовок X-Requested-With. */
   require: (req: Request, res: Response, next: NextFunction) => unknown;
   actor(req: Request): string;
+  /** Завершить все сессии логина (смена пароля, выключение, отзыв групп). */
+  revoke(login: string): number;
+  /** Завершить сессию текущего запроса (без ответа) и вернуть строку Set-Cookie для очистки. */
+  drop(req: Request): string;
+  /** Логин задан в самой конфигурации (WEB_ADMINS / admins), а не в базе. */
+  isStatic(login: string): boolean;
 }
 
-export function createWebAuth(opts: { admins?: string; secureCookie?: boolean } = {}): WebAuth {
+export function createWebAuth(opts: {
+  admins?: string; secureCookie?: boolean; cookieName?: string; configName?: string;
+  /** Дополнительные учётные записи (из базы): хэш пароля активного пользователя этой роли или undefined. */
+  lookup?: (login: string) => Promise<string | undefined>;
+} = {}): WebAuth {
+  const cookieName = opts.cookieName ?? COOKIE;
+  const configName = opts.configName ?? 'WEB_ADMINS';
   const admins = parseWebAdmins(opts.admins ?? process.env.WEB_ADMINS);
+  const storedHash = async (login: string) => admins.get(login) ?? (opts.lookup ? await opts.lookup(login) : undefined);
   const dummy = hashPassword('not-a-real-password');
   const sessions = new Map<string, { login: string; expires: number }>();
   const fails = new Map<string, { count: number; until: number }>();
@@ -61,7 +79,7 @@ export function createWebAuth(opts: { admins?: string; secureCookie?: boolean } 
   const readCookie = (req: Request) => {
     for (const part of (req.headers.cookie ?? '').split(';')) {
       const [k, ...v] = part.trim().split('=');
-      if (k === COOKIE) return decodeURIComponent(v.join('='));
+      if (k === cookieName) { try { return decodeURIComponent(v.join('=')); } catch { return null; } }
     }
     return null;
   };
@@ -74,21 +92,24 @@ export function createWebAuth(opts: { admins?: string; secureCookie?: boolean } 
     return s;
   };
   const cookie = (value: string, maxAgeSec: number) =>
-    `${COOKIE}=${encodeURIComponent(value)}; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
+    `${cookieName}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
 
   return {
-    configured: admins.size > 0,
+    // The login form is available when credentials come from either env or the account lookup.
+    configured: admins.size > 0 || !!opts.lookup,
+    sessionLogin: (req) => session(req)?.login ?? null,
     async login(req, res) {
-      if (!admins.size) return res.status(503).json({ error: 'Вход администратора не настроен: добавьте WEB_ADMINS в backend/.env (npm run admin:hash).' });
+      if (!admins.size && !opts.lookup) return res.status(503).json({ error: `Вход не настроен: добавьте ${configName} в backend/.env (npm run admin:hash).` });
       if (req.get(CSRF_HEADER) !== CSRF_VALUE) return res.status(403).json({ error: 'Запрос отклонён: нет заголовка X-Requested-With.' });
       const login = String(req.body?.login ?? '').trim().toLowerCase();
       const password = String(req.body?.password ?? '');
+      if(password.length>256) return res.status(400).json({error:"Слишком длинный пароль."});
       const key = `${req.ip}|${login}`;
       const f = fails.get(key);
       if (f && f.until > Date.now()) {
         return res.status(429).json({ error: `Слишком много неудачных попыток. Попробуйте через ${Math.ceil((f.until - Date.now()) / 60000)} мин.` });
       }
-      const stored = admins.get(login);
+      const stored = await storedHash(login);
       const ok = verify(password, stored ?? dummy) && !!stored && password.length > 0; // одинаковое время для неизвестного логина
       if (!ok) {
         const lockExpired = !!f && f.until > 0 && f.until <= Date.now();
@@ -110,7 +131,7 @@ export function createWebAuth(opts: { admins?: string; secureCookie?: boolean } 
     },
     me(req, res) {
       const s = session(req);
-      return res.json({ configured: admins.size > 0, authenticated: !!s, login: s?.login ?? null });
+      return res.json({ configured: admins.size > 0 || !!opts.lookup, authenticated: !!s, login: s?.login ?? null });
     },
     require(req, res, next) {
       const s = session(req);
@@ -122,5 +143,16 @@ export function createWebAuth(opts: { admins?: string; secureCookie?: boolean } 
       return next();
     },
     actor: (req) => String((req as any).adminLogin ?? ''),
+    isStatic: (login) => admins.has(login),
+    drop(req) {
+      const t = readCookie(req);
+      if (t) sessions.delete(tokenKey(t));
+      return cookie('', 0);
+    },
+    revoke(login) {
+      let n = 0;
+      for (const [k, s] of sessions) if (s.login === login) { sessions.delete(k); n++; }
+      return n;
+    },
   };
 }

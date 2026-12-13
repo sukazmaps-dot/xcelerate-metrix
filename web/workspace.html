@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>metrix · рабочее место</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./workspace.css">
+  <script type="module" src="./workspace.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">metrix</a>
+    <span class="brand-sub">Рабочее место · план на январь–февраль 2027</span>
+    <div class="top-right">
+      <span id="identity" class="identity"></span>
+      <button id="password-btn" class="btn btn-ghost" type="button" hidden>Сменить пароль</button>
+      <button id="logout" class="btn" type="button" hidden>Выйти</button>
+    </div>
+  </header>
+
+  <!-- Вход -->
+  <main id="login-panel" class="login-wrap" hidden>
+    <form id="login-form" class="card login-card">
+      <h1>Вход в metrix</h1>
+      <p class="muted">Доступны только группы, назначенные вашей учётной записи.</p>
+      <label class="field">Роль
+        <select name="role"><option value="supervisor">Супервайзер</option><option value="admin">Администратор</option></select>
+      </label>
+      <label class="field">Логин<input name="login" autocomplete="username" required maxlength="40"></label>
+      <label class="field">Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <button class="btn btn-primary btn-block" type="submit">Войти</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- Рабочее место -->
+  <div id="app" class="app" hidden>
+    <nav class="side" id="nav" aria-label="Разделы"></nav>
+    <main class="content">
+      <section class="filterbar card" aria-label="Выбор групп">
+        <div class="filter-row">
+          <div>
+            <div class="label">Группы <span class="muted small" id="groups-hint"></span></div>
+            <div id="groups" class="chips"></div>
+          </div>
+          <div class="filter-actions">
+            <label class="field field-inline">Товарная группа<select id="sku-group"><option value="">Все товары</option></select></label>
+            <button id="refresh" class="btn" type="button">Обновить</button>
+            <button id="export" class="btn" type="button">Экспорт CSV</button>
+          </div>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </section>
+      <div id="screen" class="screen"></div>
+    </main>
+  </div>
+
+  <dialog id="details" class="dialog">
+    <div class="dialog-head"><h2 id="detail-title">Детали</h2><button id="close-detail" class="btn btn-ghost" type="button">Закрыть</button></div>
+    <div id="detail-body"></div>
+  </dialog>
+
+  <dialog id="password-dialog" class="dialog dialog-sm">
+    <form id="password-form">
+      <div class="dialog-head"><h2>Смена пароля</h2></div>
+      <label class="field">Текущий пароль<input name="current" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <label class="field">Новый пароль (12–128 символов)<input name="next" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label>
+      <p id="password-error" class="error" role="alert"></p>
+      <div class="row-actions"><button class="btn" type="button" id="password-cancel">Отмена</button><button class="btn btn-primary" type="submit">Сохранить</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
